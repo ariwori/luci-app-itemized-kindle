@@ -29,9 +29,15 @@ nginx=0
 api=0
 token=0
 enabled=1
+refresh_service=0
 
 if [ -e "$FLAG" ]; then
     enabled=0
+fi
+
+if [ -x /etc/init.d/itemized-kindle ] &&
+   /etc/init.d/itemized-kindle running >/dev/null 2>&1; then
+    refresh_service=1
 fi
 
 if [ -f "$PAGE" ]; then
@@ -62,8 +68,8 @@ if API_TOKEN_VALUE="$(ik_api_token 2>/dev/null)"; then
     fi
 fi
 
-printf 'exists=%s\nupdated=%s\ncronjob=%s\ncrond=%s\nnginx=%s\napi=%s\ntoken=%s\nenabled=%s\nrefresh_interval=%s\n' \
-    "$exists" "$updated" "$cronjob" "$crond" "$nginx" "$api" "$token" "$enabled" "$REFRESH_INTERVAL"
+printf 'exists=%s\nupdated=%s\ncronjob=%s\ncrond=%s\nnginx=%s\napi=%s\ntoken=%s\nenabled=%s\nrefresh_interval=%s\nrefresh_service=%s\n' \
+    "$exists" "$updated" "$cronjob" "$crond" "$nginx" "$api" "$token" "$enabled" "$REFRESH_INTERVAL" "$refresh_service"
 
 if [ -x "$WEB_SCRIPT" ]; then
     "$WEB_SCRIPT" status 2>/dev/null || true

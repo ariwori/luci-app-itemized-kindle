@@ -6,6 +6,8 @@ umask 022
 
 mkdir -p /etc/itemized-kindle /srv/itemized-kindle /srv/itemized-kindle-uhttpd
 chmod 700 /etc/itemized-kindle 2>/dev/null || true
+rm -f /etc/itemized-kindle/token.new
+rm -f /var/run/itemized-kindle.last-render
 
 if [ ! -f /etc/config/itemized_kindle ]; then
     cat > /etc/config/itemized_kindle <<'EOF'
@@ -44,8 +46,11 @@ fi
 
 mkdir -p /etc/crontabs
 [ -f /etc/crontabs/root ] || : > /etc/crontabs/root
-if ! grep -Fq '/usr/local/bin/itemized-kindle-render.sh' /etc/crontabs/root; then
-    printf '%s\n' '* * * * * /usr/local/bin/itemized-kindle-render.sh >/dev/null 2>&1' >> /etc/crontabs/root
+TMP_CRON="$(mktemp /tmp/itemized-kindle-cron.XXXXXX)" || TMP_CRON=''
+if [ -n "$TMP_CRON" ]; then
+    grep -v 'itemized-kindle-render.sh' /etc/crontabs/root > "$TMP_CRON" || true
+    chmod 600 "$TMP_CRON"
+    mv "$TMP_CRON" /etc/crontabs/root
 fi
 if ! grep -Fq '/usr/local/bin/itemized-kindle-web.sh' /etc/crontabs/root; then
     printf '%s\n' '* * * * * /usr/local/bin/itemized-kindle-web.sh apply >/dev/null 2>&1' >> /etc/crontabs/root
@@ -66,8 +71,17 @@ fi
 if [ -x /usr/local/bin/itemized-kindle-render.sh ] &&
    [ -s /etc/itemized-kindle/api-token ] &&
    [ ! -e /etc/itemized-kindle.disabled ]; then
-    /usr/local/bin/itemized-kindle-render.sh --force >/dev/null 2>&1 || \
+    /usr/local/bin/itemized-kindle-render.sh >/dev/null 2>&1 || \
         logger -t luci-app-itemized-kindle 'initial board render failed; check API settings and token' 2>/dev/null
+fi
+
+if [ -x /etc/init.d/itemized-kindle ]; then
+    /etc/init.d/itemized-kindle enable >/dev/null 2>&1 || true
+    if [ -e /etc/itemized-kindle.disabled ]; then
+        /etc/init.d/itemized-kindle stop >/dev/null 2>&1 || true
+    else
+        /etc/init.d/itemized-kindle restart >/dev/null 2>&1 || true
+    fi
 fi
 
 exit 0

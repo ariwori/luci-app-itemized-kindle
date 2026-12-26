@@ -3,7 +3,8 @@
 		"description": "Grant access to the Itemized Kindle fridge dashboard page",
 		"read": {
 			"ubus": {
-				"uci": [ "get", "changes" ]
+				"uci": [ "get", "changes" ],
+				"file": [ "exec" ]
 			},
 			"file": {
 				"/usr/local/bin/itemized-kindle-status.sh": [ "exec" ],
@@ -13,16 +14,19 @@
 		},
 		"write": {
 			"ubus": {
-				"uci": [ "set", "add", "apply", "confirm" ]
+				"uci": [ "set", "add", "apply", "confirm" ],
+				"file": [ "exec", "write" ]
 			},
 			"file": {
 				"/usr/local/bin/itemized-kindle-render.sh": [ "exec" ],
-				"/usr/local/bin/itemized-kindle-render.sh --force": [ "exec" ],
 				"/usr/local/bin/itemized-kindle-pair-start.sh": [ "exec" ],
 				"/usr/local/bin/itemized-kindle-pair-poll.sh": [ "exec" ],
 				"/usr/local/bin/itemized-kindle-board-enable.sh": [ "exec" ],
 				"/usr/local/bin/itemized-kindle-board-disable.sh": [ "exec" ],
-				"/usr/local/bin/itemized-kindle-board-port.sh": [ "exec" ]
+				"/usr/local/bin/itemized-kindle-board-port.sh": [ "exec" ],
+				"/usr/local/bin/itemized-kindle-board-token.sh": [ "exec" ],
+				"/etc/init.d/itemized-kindle restart": [ "exec" ],
+				"/etc/itemized-kindle/token.new": [ "write" ]
 			},
 			"uci": [ "itemized_kindle" ]
 		}

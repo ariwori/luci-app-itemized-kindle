@@ -15,6 +15,7 @@ chown root:root \
     /usr/share/luci/menu.d/luci-app-itemized-kindle.json \
     /usr/share/rpcd/acl.d/luci-app-itemized-kindle.json \
     /usr/share/luci-app-itemized-kindle/setup.sh \
+    /etc/init.d/itemized-kindle \
     /usr/local/bin/itemized-kindle-render.sh \
     /usr/local/bin/itemized-kindle-web.sh \
     /usr/local/bin/itemized-kindle-status.sh \
@@ -24,6 +25,8 @@ chown root:root \
     /usr/local/bin/itemized-kindle-board-enable.sh \
     /usr/local/bin/itemized-kindle-board-disable.sh \
     /usr/local/bin/itemized-kindle-board-port.sh \
+    /usr/local/bin/itemized-kindle-board-token.sh \
+    /usr/local/bin/itemized-kindle-daemon.sh \
     /usr/local/lib/itemized-kindle/luci-api.sh \
     /usr/local/lib/itemized-kindle/data.jq \
     /usr/local/lib/itemized-kindle/render.jq \
@@ -47,6 +50,7 @@ chmod 644 \
 
 chmod 755 \
     /usr/share/luci-app-itemized-kindle/setup.sh \
+    /etc/init.d/itemized-kindle \
     /usr/local/bin/itemized-kindle-render.sh \
     /usr/local/bin/itemized-kindle-web.sh \
     /usr/local/bin/itemized-kindle-status.sh \
@@ -55,7 +59,9 @@ chmod 755 \
     /usr/local/bin/itemized-kindle-pair-poll.sh \
     /usr/local/bin/itemized-kindle-board-enable.sh \
     /usr/local/bin/itemized-kindle-board-disable.sh \
-    /usr/local/bin/itemized-kindle-board-port.sh
+    /usr/local/bin/itemized-kindle-board-port.sh \
+    /usr/local/bin/itemized-kindle-board-token.sh \
+    /usr/local/bin/itemized-kindle-daemon.sh
 
 /usr/share/luci-app-itemized-kindle/setup.sh
 rm -f /tmp/luci-indexcache*

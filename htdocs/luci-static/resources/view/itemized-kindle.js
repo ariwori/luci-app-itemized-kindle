@@ -13,6 +13,9 @@ const BOARD_PAIR_POLL_SCRIPT = '/usr/local/bin/itemized-kindle-pair-poll.sh';
 const BOARD_ENABLE_SCRIPT = '/usr/local/bin/itemized-kindle-board-enable.sh';
 const BOARD_DISABLE_SCRIPT = '/usr/local/bin/itemized-kindle-board-disable.sh';
 const BOARD_PORT_SCRIPT = '/usr/local/bin/itemized-kindle-board-port.sh';
+const BOARD_TOKEN_SCRIPT = '/usr/local/bin/itemized-kindle-board-token.sh';
+const BOARD_TOKEN_TEMP = '/etc/itemized-kindle/token.new';
+const BOARD_SERVICE = '/etc/init.d/itemized-kindle';
 const BOARD_CONFIG = 'itemized_kindle';
 const BOARD_SECTION = 'board';
 const DEFAULT_API_URL = 'http://127.0.0.1:8080';
@@ -44,6 +47,7 @@ function emptyBoardStatus() {
 		token: false,
 		enabled: true,
 		refreshInterval: 1,
+		refreshService: false,
 		webPort: '8081',
 		webBackend: 'none',
 		webDesired: '',
@@ -72,6 +76,7 @@ function getBoardStatus() {
 		status.api = (values.api === '1');
 		status.token = (values.token === '1');
 		status.enabled = (values.enabled !== '0');
+		status.refreshService = (values.refresh_service === '1');
 		var refreshInterval = parseInt(values.refresh_interval, 10);
 		status.refreshInterval = (!isNaN(refreshInterval) &&
 			refreshInterval >= 1 && refreshInterval <= 1440) ? refreshInterval : 1;
@@ -186,11 +191,21 @@ return view.extend({
 		this.pairPollFn = null;
 		this.boardSaving = false;
 		this.boardToggling = false;
+		this.tokenSaving = false;
 
 		this.nodes = {
 			boardUrl: E('a', { 'id': 'itemized-kindle-url', 'target': '_blank', 'rel': 'noopener noreferrer' }),
 			boardApi: E('span', { 'id': 'itemized-kindle-api' }),
 			boardToken: E('span', { 'id': 'itemized-kindle-token' }),
+			boardTokenInput: E('input', {
+				'id': 'itemized-kindle-token-input',
+				'class': 'cbi-input-text',
+				'type': 'password',
+				'placeholder': '粘贴 Personal API Token',
+				'autocomplete': 'off',
+				'spellcheck': 'false',
+				'style': 'min-width: 300px'
+			}),
 			boardEnabled: E('span', { 'id': 'itemized-kindle-enabled' }),
 			boardPage: E('span', { 'id': 'itemized-kindle-page' }),
 			boardAutorefresh: E('span', { 'id': 'itemized-kindle-autorefresh' }),
@@ -279,6 +294,9 @@ return view.extend({
 			boardStatus.token ? '重新获取 Token' : '获取 Token',
 			'handlePairStart', null, 'action');
 		this.nodes.boardPairButton.id = 'itemized-kindle-pair-button';
+
+		this.nodes.boardTokenSaveButton = actionButton('保存 Token', 'handleTokenSave', null, 'apply');
+		this.nodes.boardTokenSaveButton.id = 'itemized-kindle-token-save';
 
 		function valueRow(label, content) {
 			return E('tr', { 'class': 'tr' }, [
@@ -381,8 +399,16 @@ return view.extend({
 						this.nodes.boardToken,
 						' ',
 						this.nodes.boardPairButton,
+						E('div', { 'style': 'margin-top: 10px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap' }, [
+							E('span', {}, [ '直接输入：' ]),
+							this.nodes.boardTokenInput,
+							' ',
+							this.nodes.boardTokenSaveButton
+						]),
 						E('div', { 'class': 'cbi-value-description' }, [
-							'通过 Itemized 浏览器配对获取 Token；批准后由路由器写入仅 root 可读的文件，浏览器拿不到明文。',
+							'可以直接粘贴 Personal API Token，保存后写入 /etc/itemized-kindle/api-token（权限 600）并立即重新生成看板。',
+							E('br'),
+							'也可以通过 Itemized 浏览器配对获取 Token；批准后由路由器写入仅 root 可读的文件，浏览器拿不到明文。',
 							E('br'),
 							'配对链接优先使用 Itemized API 地址（非回环时）；否则使用反向代理检测结果，反向代理不可用时使用直连 8080。请保持本页打开；重新获取会替换本地 Token，旧 Token 如需清理可在 Itemized 的 API Tokens 中吊销。'
 						]),
@@ -526,13 +552,11 @@ return view.extend({
 		else {
 			setBadge(this.nodes.boardPage, status.exists ? '已生成' : '未生成', status.exists ? 'ok' : 'off');
 
-			if (status.cronjob && status.crond)
+			if (status.refreshService)
 				setBadge(this.nodes.boardAutorefresh,
 					refreshInterval === 1 ? '已启用（每分钟）' : '已启用（每 ' + refreshInterval + ' 分钟）', 'ok');
-			else if (status.cronjob && !status.crond)
-				setBadge(this.nodes.boardAutorefresh, '异常：cron 未运行', 'error');
 			else
-				setBadge(this.nodes.boardAutorefresh, '未启用', 'off');
+				setBadge(this.nodes.boardAutorefresh, '异常：定时服务未运行', 'error');
 		}
 
 		this.nodes.boardUpdated.textContent = status.updated || '—';
@@ -625,7 +649,7 @@ return view.extend({
 			return;
 		}
 
-		return fs.exec(BOARD_RENDER_SCRIPT, [ '--force' ]).then(L.bind(function(res) {
+		return fs.exec(BOARD_RENDER_SCRIPT).then(L.bind(function(res) {
 			if (!res || res.code !== 0) {
 				var detail = res && (res.stderr || res.stdout) ? String(res.stderr || res.stdout).trim() : '';
 				ui.addNotification(null, E('div', {}, [
@@ -652,7 +676,7 @@ return view.extend({
 	},
 
 	runBoardControl: function(script, successMessage) {
-		if (this.boardToggling)
+		if (this.boardToggling || this.boardSaving || this.tokenSaving)
 			return;
 
 		this.boardToggling = true;
@@ -696,7 +720,7 @@ return view.extend({
 	},
 
 	handleBoardSave: function() {
-		if (this.boardSaving || this.boardToggling)
+		if (this.boardSaving || this.boardToggling || this.tokenSaving)
 			return;
 
 		var apiUrl = normalizeApiUrl(this.nodes.boardApiUrl.value) || DEFAULT_API_URL;
@@ -726,6 +750,10 @@ return view.extend({
 		}
 
 		refreshInterval = String(refreshInterval);
+
+		var oldRefreshInterval = String((this.latestBoardStatus &&
+			this.latestBoardStatus.refreshInterval) || 1);
+		var refreshChanged = (refreshInterval !== oldRefreshInterval);
 
 		var oldPort = String(this.savedBoardPort ||
 			(this.latestBoardStatus && this.latestBoardStatus.webPort) || '8081');
@@ -787,6 +815,19 @@ return view.extend({
 			}).then(function() {
 				return uci.apply();
 			}).then(L.bind(function() {
+				if (!refreshChanged || !this.latestBoardStatus ||
+					this.latestBoardStatus.enabled === false)
+					return;
+
+				return fs.exec(BOARD_SERVICE, [ 'restart' ]).then(function(res) {
+					if (!res || res.code !== 0) {
+						var detail = res && (res.stderr || res.stdout) ?
+							String(res.stderr || res.stdout).trim() : '';
+						throw new Error('刷新间隔已保存，但定时服务重启失败' +
+							(detail ? '：' + detail : ''));
+					}
+				});
+			}, this)).then(L.bind(function() {
 				this.savedApiUrl = apiUrl;
 				this.savedApiInsecure = apiInsecure;
 				this.savedBoardPort = newPort;
@@ -838,8 +879,78 @@ return view.extend({
 		}, this));
 	},
 
+	handleTokenSave: function() {
+		if (this.tokenSaving || this.boardSaving || this.boardToggling)
+			return;
+
+		if (this.pairing) {
+			ui.addNotification(null, E('p', {}, [
+				'正在配对中，请等待配对结束或稍后重试。'
+			]), 'error');
+			return;
+		}
+
+		var input = this.nodes.boardTokenInput;
+		var token = String(input ? input.value : '').trim();
+
+		if (!token) {
+			ui.addNotification(null, E('p', {}, [ '请输入 Itemized Personal API Token。' ]), 'error');
+			return;
+		}
+
+		if (/\s/.test(token)) {
+			ui.addNotification(null, E('p', {}, [ 'Token 不能包含空白字符。' ]), 'error');
+			return;
+		}
+
+		this.tokenSaving = true;
+		if (input)
+			input.disabled = true;
+
+		var saveButton = this.nodes.boardTokenSaveButton;
+		if (saveButton) {
+			saveButton.disabled = true;
+			saveButton.textContent = '保存中…';
+		}
+
+		return fs.write(BOARD_TOKEN_TEMP, token, 384).then(L.bind(function() {
+			return fs.exec(BOARD_TOKEN_SCRIPT);
+		}, this)).then(L.bind(function(res) {
+			if (!res || res.code !== 0) {
+				var detail = res && (res.stderr || res.stdout) ? String(res.stderr || res.stdout).trim() : '';
+				throw new Error(detail || 'Token 保存失败');
+			}
+
+			if (input)
+				input.value = '';
+
+			return this.refreshStatus().then(L.bind(function() {
+				if (this.latestBoardStatus && this.latestBoardStatus.enabled === false) {
+					ui.addNotification(null, E('p', {}, [
+						'Itemized API Token 已保存；看板当前已停用。'
+					]), 'info');
+					return;
+				}
+
+				return this.renderBoard('Itemized API Token 已保存，冰箱看板已重新生成。');
+			}, this));
+		}, this)).catch(function(err) {
+			ui.addNotification(null, E('p', {}, [
+				'保存 Token 失败：%s'.format(err && err.message ? err.message : String(err))
+			]), 'error');
+		}).then(L.bind(function() {
+			this.tokenSaving = false;
+			if (input)
+				input.disabled = false;
+			if (saveButton) {
+				saveButton.disabled = false;
+				saveButton.textContent = '保存 Token';
+			}
+		}, this));
+	},
+
 	handlePairStart: function() {
-		if (this.pairing || this.boardSaving || this.boardToggling)
+		if (this.pairing || this.boardSaving || this.boardToggling || this.tokenSaving)
 			return;
 
 		var apiUrl = normalizeApiUrl(this.nodes.boardApiUrl.value) || DEFAULT_API_URL;

@@ -12,11 +12,6 @@ OUT="${ITEMIZED_KINDLE_OUT:-/srv/itemized-kindle/index.html}"
 JQ_FILE="${ITEMIZED_KINDLE_JQ:-/usr/local/lib/itemized-kindle/render.jq}"
 DATA_JQ="${ITEMIZED_KINDLE_DATA_JQ:-/usr/local/lib/itemized-kindle/data.jq}"
 
-FORCE=0
-if [ "${1:-}" = "--force" ]; then
-    FORCE=1
-fi
-
 REFRESH_INTERVAL="$(uci -q get itemized_kindle.board.refresh_interval 2>/dev/null || true)"
 case "$REFRESH_INTERVAL" in
     ''|*[!0-9]*) REFRESH_INTERVAL=1 ;;
@@ -24,24 +19,6 @@ esac
 [ "$REFRESH_INTERVAL" -ge 1 ] || REFRESH_INTERVAL=1
 [ "$REFRESH_INTERVAL" -le 1440 ] || REFRESH_INTERVAL=1440
 REFRESH_SECONDS=$((REFRESH_INTERVAL * 60))
-
-LAST_FILE=/var/run/itemized-kindle.last-render
-SCHEDULE=0
-[ "$OUT" = "/srv/itemized-kindle/index.html" ] && SCHEDULE=1
-
-if [ "$SCHEDULE" = 1 ] && [ "$FORCE" != 1 ]; then
-    NOW="$(date +%s)"
-    LAST="$(cat "$LAST_FILE" 2>/dev/null || true)"
-    case "$LAST" in
-        ''|*[!0-9]*) LAST=0 ;;
-    esac
-    if [ "$LAST" -gt "$NOW" ]; then
-        LAST=0
-    fi
-    if [ "$LAST" -gt 0 ] && [ $((NOW - LAST)) -lt "$REFRESH_SECONDS" ]; then
-        exit 0
-    fi
-fi
 
 DATE="$(date '+%Y-%m-%d')"
 TIME="$(date '+%H:%M')"
@@ -136,7 +113,3 @@ printf '%s' "$JSON" \
     || fail "failed to render board HTML"
 
 mv -f "$TMP_HTML" "$OUT"
-
-if [ "$SCHEDULE" = 1 ]; then
-    printf '%s\n' "$(date +%s)" > "$LAST_FILE" 2>/dev/null || true
-fi
