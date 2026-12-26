@@ -65,8 +65,8 @@ make package/luci-app-itemized-kindle/compile V=s
 ### 手动复制
 
 ```sh
-tar -C htdocs -cf - luci-static | ssh root@192.168.50.2 'tar -xf - -C /www'
-tar -C root -cf - . | ssh root@192.168.50.2 'tar -xf - -C /'
+tar -C htdocs -cf - luci-static | ssh root@192.168.50.2 'tar -x -o -f - -C /www'
+tar -C root -cf - . | ssh root@192.168.50.2 'tar -x -o -f - -C /'
 ssh root@192.168.50.2 '/usr/share/luci-app-itemized-kindle/setup.sh'
 ssh root@192.168.50.2 'rm -f /tmp/luci-indexcache*; /etc/init.d/rpcd reload'
 ```
