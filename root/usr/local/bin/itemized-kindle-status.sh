@@ -14,6 +14,13 @@ case "$PORT" in
     ''|*[!0-9]*) PORT=8081 ;;
 esac
 
+REFRESH_INTERVAL="$(uci -q get itemized_kindle.board.refresh_interval 2>/dev/null || true)"
+case "$REFRESH_INTERVAL" in
+    ''|*[!0-9]*) REFRESH_INTERVAL=1 ;;
+esac
+[ "$REFRESH_INTERVAL" -ge 1 ] || REFRESH_INTERVAL=1
+[ "$REFRESH_INTERVAL" -le 1440 ] || REFRESH_INTERVAL=1440
+
 exists=0
 updated=''
 cronjob=0
@@ -55,8 +62,8 @@ if API_TOKEN_VALUE="$(ik_api_token 2>/dev/null)"; then
     fi
 fi
 
-printf 'exists=%s\nupdated=%s\ncronjob=%s\ncrond=%s\nnginx=%s\napi=%s\ntoken=%s\nenabled=%s\n' \
-    "$exists" "$updated" "$cronjob" "$crond" "$nginx" "$api" "$token" "$enabled"
+printf 'exists=%s\nupdated=%s\ncronjob=%s\ncrond=%s\nnginx=%s\napi=%s\ntoken=%s\nenabled=%s\nrefresh_interval=%s\n' \
+    "$exists" "$updated" "$cronjob" "$crond" "$nginx" "$api" "$token" "$enabled" "$REFRESH_INTERVAL"
 
 if [ -x "$WEB_SCRIPT" ]; then
     "$WEB_SCRIPT" status 2>/dev/null || true

@@ -1,5 +1,12 @@
 def html: @html;
 
+def refresh_text:
+  if $interval_minutes == "1" then
+    "每分钟自动刷新"
+  else
+    "每 " + $interval_minutes + " 分钟自动刷新"
+  end;
+
 def due_text:
   if .due == null then
     "未填到期日"
@@ -78,7 +85,7 @@ def style:
 def page($date; $updated; $title; $data):
   "<!DOCTYPE html>"
   + "<html lang='zh-CN'><head><meta charset='utf-8'>"
-  + "<meta http-equiv='refresh' content='60'>"
+  + "<meta http-equiv='refresh' content='" + $refresh_seconds + "'>"
   + "<meta name='viewport' content='width=device-width, initial-scale=1'>"
   + "<title>" + ($title | html) + "</title>"
   + style
@@ -89,7 +96,7 @@ def page($date; $updated; $title; $data):
   + "<td class='right'>上次更新 " + ($updated | html) + "</td></tr></table>"
   + section("冷藏"; [$data[] | select(.section == "冷藏")])
   + section("冷冻"; [$data[] | select(.section == "冷冻")])
-  + "<div class='footer'>数据来自 Itemized · 每分钟自动刷新</div>"
+  + "<div class='footer'>数据来自 Itemized · " + refresh_text + "</div>"
   + "</body></html>";
 
 page($date; $updated; $title; .)

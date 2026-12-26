@@ -64,11 +64,20 @@ firewall_rule_exists() {
 # The reverse proxy config is the known Itemized HTTPS listener. Only when
 # that proxy is absent/unreachable do we open the LAN-only direct HTTP port.
 itemized_proxy_ok() {
+    _itemized_proxy_port=''
+    _itemized_proxy_scheme=''
     nginx_up || return 1
     [ -f /etc/nginx/conf.d/itemized.conf ] || return 1
-    _proxy_port="$(sed -n 's/^[[:space:]]*listen[[:space:]]*\([0-9][0-9]*\).*/\1/p' /etc/nginx/conf.d/itemized.conf 2>/dev/null | head -1)"
+    _proxy_line="$(grep -E '^[[:space:]]*listen[[:space:]]+[0-9][0-9]*' /etc/nginx/conf.d/itemized.conf 2>/dev/null | head -1)"
+    _proxy_port="$(printf '%s\n' "$_proxy_line" | sed -n 's/^[[:space:]]*listen[[:space:]]*\([0-9][0-9]*\).*/\1/p')"
     [ -n "$_proxy_port" ] || return 1
-    netstat -lnt 2>/dev/null | grep -q "[:.]$_proxy_port[[:space:]]"
+    netstat -lnt 2>/dev/null | grep -q "[:.]$_proxy_port[[:space:]]" || return 1
+    case "$_proxy_line" in
+        *ssl*) _itemized_proxy_scheme=https ;;
+        *) _itemized_proxy_scheme=http ;;
+    esac
+    _itemized_proxy_port="$_proxy_port"
+    return 0
 }
 
 sync_itemized_firewall() {
@@ -394,6 +403,8 @@ do_status() {
     printf 'web_uhttpd_present=%s\n' "$_uhttpdp"
     printf 'web_uhttpd_running=%s\n' "$_uhttpdn"
     printf 'web_proxy=%s\n' "$_proxy"
+    printf 'web_proxy_port=%s\n' "$_itemized_proxy_port"
+    printf 'web_proxy_scheme=%s\n' "$_itemized_proxy_scheme"
 }
 
 do_apply() {

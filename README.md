@@ -12,12 +12,13 @@
 - 查看看板 Web 后端（Nginx 或 uhttpd）和监听端口
 - 启用、停用看板
 - 立即重新生成看板页面
+- 可调看板页面自动刷新和后台数据重新生成间隔（1–1440 分钟）
 - 选择看板显示的根位置及其所有子位置
 - 配置 Itemized API 地址和 HTTPS 自签证书选项
 - 通过浏览器配对获取 Itemized Personal API Token
 - 修改看板监听端口；端口冲突时拒绝切换并恢复原端口
 - Nginx 不可用时自动切换到 uhttpd；Nginx 恢复后自动切回
-- 反向代理不可用时，在页面和配对链接中使用 8080 直连地址
+- Token 配对链接优先使用非回环的 Itemized API 地址，否则回退到反向代理检测和 8080 直连
 - 看板状态每 10 秒自动刷新
 
 ## 前提
@@ -30,7 +31,7 @@
 - 已安装 `curl` 和 `jq`
 - Itemized API Token：可以在页面中通过配对获取，也可以手动写入 `/etc/itemized-kindle/api-token`
 
-本插件不管理系统服务本身。Itemized 的启动、停止和开机自启由 [luci-app-itemized](https://github.com/ariwori/luci-app-itemized) 管理。
+本插件不管理系统服务本身，也不依赖 `luci-app-itemized`，不读取 Itemized 服务的环境变量。Itemized 的启动、停止和开机自启可以用 [luci-app-itemized](https://github.com/ariwori/luci-app-itemized) 管理。
 
 ## 安装
 
@@ -99,6 +100,8 @@ http://192.168.50.2:8081/
 4. 插件通过同一配对流程把 Token 写入 `/etc/itemized-kindle/api-token`（权限 `600`）；
 5. 浏览器不会拿到 Token 明文。
 
+配对 API 请求使用“Itemized API 地址”。浏览器配对链接优先使用该地址（如果它不是回环地址）；如果该地址是 `127.0.0.1`、`localhost` 等回环地址，则由看板插件检测反向代理地址，反向代理不可用时使用直连 `8080`。看板页面不显示 Itemized Web 地址。
+
 重新获取会替换本地 Token。旧 Token 如需清理，可以在 Itemized 的 **Settings → API Tokens** 中吊销。
 
 也可以手动写入：
@@ -115,8 +118,9 @@ ssh root@192.168.50.2 'umask 077; cat > /etc/itemized-kindle/api-token; chmod 60
 | 设置 | 说明 |
 | --- | --- |
 | 显示位置 | 看板根位置；默认 `客厅 > 冰箱`。显示该位置及其所有子位置，标题自动生成 |
-| Itemized API 地址 | Base URL，默认 `http://127.0.0.1:8080`；也可以填写 `https://192.168.50.2:9443` |
+| Itemized API 地址 | Base URL，默认 `http://127.0.0.1:8080`；也可以填写 `https://192.168.50.2:9443`。非回环地址也会用于 Token 配对链接 |
 | 看板端口 | 默认 `8081`。修改后立即切换监听端口；被占用时拒绝并恢复原端口 |
+| 刷新间隔 | 页面自动刷新和后台重新生成数据的间隔（分钟），默认 `1`，范围 `1`–`1440` |
 | HTTPS 证书 | 忽略证书校验，仅用于自签证书 |
 
 保存设置后，如果看板处于启用状态且已有 Token，会立即重新生成页面。
@@ -125,7 +129,7 @@ ssh root@192.168.50.2 'umask 077; cat > /etc/itemized-kindle/api-token; chmod 60
 
 - **停用看板**：创建 `/etc/itemized-kindle.disabled`。生成脚本立即停止更新页面；Nginx 在端口上返回 HTTP 503 和停用页，uhttpd 返回停用页。停用页每 60 秒自动重试。
 - **启用看板**：删除标记并立即重新生成。如果 API 或 Token 出错，会恢复停用标记并报错。
-- 这里控制的是路由器端看板。Kindle 设备上已经打开的全屏应用不会被远程退出；下一次 60 秒刷新时会显示停用页。Kindle 的睡眠和退出仍需在设备上操作。
+- 这里控制的是路由器端看板。Kindle 设备上已经打开的全屏应用不会被远程退出；下一次页面刷新时会显示停用页。Kindle 的睡眠和退出仍需在设备上操作。
 
 ![看板停用页](screenshots/board-disabled.png)
 
@@ -167,7 +171,7 @@ uci commit itemized_kindle
 管理器会检查 Nginx 是否运行，以及 `/etc/nginx/conf.d/itemized.conf` 中定义的反向代理端口是否正在监听：
 
 - 反向代理可用时，确保 LAN 到 `8080` 的防火墙规则存在，防止绕过 HTTPS 直接访问 Itemized。
-- 反向代理不可用时，删除该规则，允许局域网直连 Itemized 的 `8080`，并把页面的“Itemized Web”链接和 Token 配对链接回退到直连地址。
+- 反向代理不可用时，删除该规则，允许局域网直连 Itemized 的 `8080`，并把使用回环 API 地址时的 Token 配对链接回退到直连地址。
 
 因此，**Nginx 不可用期间，Itemized 的 8080 会临时对局域网开放**。Nginx 恢复后管理器会自动恢复拦截规则。
 
@@ -190,7 +194,9 @@ uci commit itemized_kindle
 - 标题由所选位置的父位置名和位置名拼接（例如 `客厅` + `冰箱` → `客厅冰箱`）。
 - 没有在库物品的位置显示“暂无食材”。
 
-看板页面每 60 秒自动刷新；cron 每分钟重新生成一次。生成脚本先写临时 HTML，成功后原子替换，API 或 Token 出错时保留原页面。
+看板页面按设置的刷新间隔自动刷新。cron 每分钟检查一次，达到间隔后才重新生成；保存设置、启用看板、手动刷新和 Token 配对成功后会立即强制生成。默认刷新间隔为 1 分钟。
+
+生成脚本先写临时 HTML，成功后原子替换，API 或 Token 出错时保留原页面。按计划运行时，脚本用 `/var/run/itemized-kindle.last-render` 判断是否已到刷新时间；`--force` 可以跳过等待立即生成。
 
 ## 文件
 
@@ -220,6 +226,7 @@ uci commit itemized_kindle
 | `/etc/config/itemized_kindle` | 看板 UCI 配置 |
 | `/etc/itemized-kindle/api-token` | Itemized API Token（权限 `600`） |
 | `/etc/itemized-kindle.disabled` | 存在时表示看板已停用 |
+| `/var/run/itemized-kindle.last-render` | 上次成功生成时间，用于刷新间隔调度 |
 
 ## 配置
 
@@ -232,15 +239,17 @@ config board 'board'
 	option api_insecure '0'
 	option port '8081'
 	option web_backend 'auto'
+	option refresh_interval '1'
 ```
 
 | 选项 | 说明 |
 | --- | --- |
 | `location` | 看板根位置 ID；留空时回退到 `客厅 > 冰箱` |
-| `api_url` | Itemized API 地址 |
+| `api_url` | Itemized API 地址；非回环地址也会用于 Token 配对链接 |
 | `api_insecure` | 为 `1` 时忽略 HTTPS 证书校验，仅用于自签证书 |
 | `port` | 看板监听端口，默认 `8081` |
 | `web_backend` | `auto`、`nginx` 或 `uhttpd` |
+| `refresh_interval` | 页面自动刷新和后台重新生成间隔，单位分钟，默认 `1`，范围 `1`–`1440` |
 
 环境变量 `ITEMIZED_API_URL`、`ITEMIZED_API_TOKEN`、`ITEMIZED_API_TOKEN_FILE` 和 `ITEMIZED_API_INSECURE` 可用于临时覆盖渲染配置，优先级高于 UCI。注意：cron 执行时不会继承交互式 SSH 的环境变量。
 

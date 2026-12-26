@@ -1,12 +1,10 @@
 'use strict';
 'require view';
 'require fs';
-'require rpc';
 'require ui';
 'require poll';
 'require uci';
 
-const SERVICE_NAME = 'itemized';
 const BOARD_STATUS_SCRIPT = '/usr/local/bin/itemized-kindle-status.sh';
 const BOARD_LOCATIONS_SCRIPT = '/usr/local/bin/itemized-kindle-locations.sh';
 const BOARD_RENDER_SCRIPT = '/usr/local/bin/itemized-kindle-render.sh';
@@ -18,30 +16,6 @@ const BOARD_PORT_SCRIPT = '/usr/local/bin/itemized-kindle-board-port.sh';
 const BOARD_CONFIG = 'itemized_kindle';
 const BOARD_SECTION = 'board';
 const DEFAULT_API_URL = 'http://127.0.0.1:8080';
-
-const callServiceList = rpc.declare({
-	object: 'service',
-	method: 'list',
-	params: [ 'name' ],
-	expect: { itemized: { instances: { itemized: {} } } }
-});
-
-function getServiceInfo() {
-	return callServiceList(SERVICE_NAME).then(function(res) {
-		var inst = res && res.instances && res.instances[SERVICE_NAME];
-
-		if (!inst)
-			return { running: false, pid: null, env: {} };
-
-		return {
-			running: !!inst.running,
-			pid: inst.pid || null,
-			env: inst.env || {}
-		};
-	}).catch(function() {
-		return { running: false, pid: null, env: {} };
-	});
-}
 
 function parseKeyValues(text) {
 	var values = {};
@@ -69,12 +43,15 @@ function emptyBoardStatus() {
 		api: false,
 		token: false,
 		enabled: true,
+		refreshInterval: 1,
 		webPort: '8081',
 		webBackend: 'none',
 		webDesired: '',
 		webConflict: false,
 		webPortOwner: '',
-		webProxy: true
+		webProxy: true,
+		webProxyPort: '',
+		webProxyScheme: ''
 	};
 }
 
@@ -95,12 +72,17 @@ function getBoardStatus() {
 		status.api = (values.api === '1');
 		status.token = (values.token === '1');
 		status.enabled = (values.enabled !== '0');
+		var refreshInterval = parseInt(values.refresh_interval, 10);
+		status.refreshInterval = (!isNaN(refreshInterval) &&
+			refreshInterval >= 1 && refreshInterval <= 1440) ? refreshInterval : 1;
 		status.webPort = values.web_port || '8081';
 		status.webBackend = values.web_backend || (values.nginx === '1' ? 'nginx' : 'none');
 		status.webDesired = values.web_desired || '';
 		status.webConflict = (values.web_conflict === '1');
 		status.webPortOwner = values.web_port_owner || '';
 		status.webProxy = (values.web_proxy !== '0');
+		status.webProxyPort = values.web_proxy_port || '';
+		status.webProxyScheme = values.web_proxy_scheme || '';
 		return status;
 	}).catch(function() {
 		return emptyBoardStatus();
@@ -179,7 +161,6 @@ function setBadge(el, text, kind) {
 return view.extend({
 	load: function() {
 		return Promise.all([
-			getServiceInfo(),
 			getBoardStatus(),
 			getBoardLocations(),
 			getBoardLocation(),
@@ -190,24 +171,23 @@ return view.extend({
 
 	render: function(data) {
 		var self = this;
-		var state = (data && data[0]) || { running: false, pid: null, env: {} };
-		var boardStatus = (data && data[1]) || emptyBoardStatus();
-		var boardLocations = (data && data[2]) || [];
-		var configuredLocation = (data && data[3]) || '';
-		var apiUrl = (data && data[4]) || DEFAULT_API_URL;
-		var apiInsecure = !!(data && data[5]);
+		var boardStatus = (data && data[0]) || emptyBoardStatus();
+		var boardLocations = (data && data[1]) || [];
+		var configuredLocation = (data && data[2]) || '';
+		var apiUrl = (data && data[3]) || DEFAULT_API_URL;
+		var apiInsecure = !!(data && data[4]);
 
 		this.savedApiUrl = apiUrl;
 		this.savedApiInsecure = apiInsecure;
 		this.savedBoardPort = String(boardStatus.webPort || '8081');
 		this.boardPortDirty = false;
+		this.boardRefreshDirty = false;
 		this.pairing = false;
 		this.pairPollFn = null;
 		this.boardSaving = false;
 		this.boardToggling = false;
 
 		this.nodes = {
-			url: E('a', { 'id': 'itemized-kindle-itemized-url', 'target': '_blank', 'rel': 'noopener noreferrer' }),
 			boardUrl: E('a', { 'id': 'itemized-kindle-url', 'target': '_blank', 'rel': 'noopener noreferrer' }),
 			boardApi: E('span', { 'id': 'itemized-kindle-api' }),
 			boardToken: E('span', { 'id': 'itemized-kindle-token' }),
@@ -223,6 +203,15 @@ return view.extend({
 				'min': 1,
 				'max': 65535,
 				'value': String(boardStatus.webPort || '8081'),
+				'style': 'width: 120px'
+			}),
+			boardRefreshInterval: E('input', {
+				'id': 'itemized-kindle-refresh-interval',
+				'class': 'cbi-input-text',
+				'type': 'number',
+				'min': 1,
+				'max': 1440,
+				'value': String(boardStatus.refreshInterval || 1),
 				'style': 'width: 120px'
 			}),
 			boardApiUrl: E('input', {
@@ -251,6 +240,10 @@ return view.extend({
 			self.boardPortDirty = true;
 		});
 
+		this.nodes.boardRefreshInterval.addEventListener('input', function() {
+			self.boardRefreshDirty = true;
+		});
+
 		this.nodes.boardLocation = E('select', {
 			'id': 'itemized-kindle-location',
 			'class': 'cbi-input-select',
@@ -260,8 +253,6 @@ return view.extend({
 		this.updateBoardLocationOptions(boardLocations, configuredLocation);
 
 		this.updateBoardUrl(boardStatus.webPort || '8081');
-
-		this.serviceBaseUrl = (state.env && state.env.BASE_URL) ? state.env.BASE_URL : '';
 
 		function actionButton(label, method, arg, style) {
 			return E('button', {
@@ -299,7 +290,7 @@ return view.extend({
 		var page = E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, [ 'Itemized 冰箱看板' ]),
 			E('div', { 'class': 'cbi-map-descr' }, [
-				'管理冰箱看板的数据源、显示位置、端口、启用状态和 Itemized API Token。'
+				'管理冰箱看板的数据源、显示位置、端口、刷新间隔、启用状态和 Itemized API Token。'
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, [ '冰箱看板' ]),
@@ -310,7 +301,6 @@ return view.extend({
 					valueRow('页面状态', this.nodes.boardPage),
 					valueRow('自动刷新', this.nodes.boardAutorefresh),
 					valueRow('看板 Web', this.nodes.boardWeb),
-					valueRow('Itemized Web', this.nodes.url),
 					valueRow('最近生成', this.nodes.boardUpdated),
 					valueRow('看板操作', E('div', {}, [
 						boardRefreshButton,
@@ -321,7 +311,9 @@ return view.extend({
 					]))
 				]),
 				E('div', { 'class': 'cbi-value-description', 'style': 'margin-top: 8px' }, [
-					'页面每 60 秒自动刷新；Kindle 端的全屏和防休眠由 Kindle 图书馆中的“冰箱看板”条目控制。',
+					'数据由路由器通过 Itemized HTTP API（/api/locations、/api/items?status=in_stock）读取，不访问数据库；页面按设置的刷新间隔自动刷新。',
+					E('br'),
+					'Kindle 端的全屏和防休眠由 Kindle 图书馆中的“冰箱看板”条目控制。',
 					E('br'),
 					'停用看板会停止生成并返回停用页；Nginx 不可用时自动切换 uhttpd，端口被其他程序占用时不会抢占。' +
 					'Kindle 会在下次刷新时看到停用页；启用后会立即重新生成。'
@@ -343,7 +335,7 @@ return view.extend({
 					E('div', { 'class': 'cbi-value-field' }, [
 						this.nodes.boardApiUrl,
 						E('div', { 'class': 'cbi-value-description' }, [
-							'Base URL，默认本机 http://127.0.0.1:8080；也可以填写 Itemized 的访问地址，例如 https://192.168.50.2:9443。'
+							'Base URL，默认本机 http://127.0.0.1:8080；也可以填写浏览器可访问的 Itemized 地址，例如 https://192.168.50.2:9443。非回环地址也会用于 Token 配对链接。'
 						])
 					])
 				]),
@@ -353,6 +345,15 @@ return view.extend({
 						this.nodes.boardPort,
 						E('div', { 'class': 'cbi-value-description' }, [
 							'默认 8081。修改后会立即切换监听端口；若端口已被其他程序占用，会拒绝修改并恢复原端口。Kindle 端的看板地址也要同步修改。'
+						])
+					])
+				]),
+				E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title', 'for': 'itemized-kindle-refresh-interval' }, [ '刷新间隔' ]),
+					E('div', { 'class': 'cbi-value-field' }, [
+						this.nodes.boardRefreshInterval, ' 分钟',
+						E('div', { 'class': 'cbi-value-description' }, [
+							'看板页面自动刷新和后台重新生成数据的间隔，默认 1 分钟，范围 1–1440 分钟。'
 						])
 					])
 				]),
@@ -370,7 +371,7 @@ return view.extend({
 					E('div', { 'class': 'cbi-value-field' }, [
 						boardSaveButton,
 						E('div', { 'class': 'cbi-value-description' }, [
-							'保存显示位置、看板端口和 API 地址，然后立即重新生成看板。'
+							'保存显示位置、看板端口、刷新间隔和 API 地址，然后立即重新生成看板。'
 						])
 					])
 				]),
@@ -383,7 +384,7 @@ return view.extend({
 						E('div', { 'class': 'cbi-value-description' }, [
 							'通过 Itemized 浏览器配对获取 Token；批准后由路由器写入仅 root 可读的文件，浏览器拿不到明文。',
 							E('br'),
-							'配对使用当前保存的 API 地址，请保持本页打开；重新获取会替换本地 Token，旧 Token 如需清理可在 Itemized 的 API Tokens 中吊销。'
+							'配对链接优先使用 Itemized API 地址（非回环时）；否则使用反向代理检测结果，反向代理不可用时使用直连 8080。请保持本页打开；重新获取会替换本地 Token，旧 Token 如需清理可在 Itemized 的 API Tokens 中吊销。'
 						]),
 						this.nodes.boardPair
 					])
@@ -445,25 +446,6 @@ return view.extend({
 		select.value = selected;
 	},
 
-	updateItemizedWebLink: function() {
-		if (!this.nodes || !this.nodes.url)
-			return;
-
-		var useDirect = this.latestBoardStatus && this.latestBoardStatus.webProxy === false;
-		this.baseUrl = useDirect ? directItemizedWebUrl() : (this.serviceBaseUrl || '');
-
-		if (this.baseUrl) {
-			this.nodes.url.href = this.baseUrl;
-			this.nodes.url.textContent = this.baseUrl;
-			this.nodes.url.title = useDirect ? 'Itemized HTTPS 反向代理不可用，当前使用直连 8080' : '';
-		}
-		else {
-			this.nodes.url.removeAttribute('href');
-			this.nodes.url.textContent = '—';
-			this.nodes.url.title = '';
-		}
-	},
-
 	updateBoardUrl: function(port) {
 		if (!this.nodes || !this.nodes.boardUrl)
 			return;
@@ -483,7 +465,6 @@ return view.extend({
 
 		status = status || emptyBoardStatus();
 		this.latestBoardStatus = status;
-		this.updateItemizedWebLink();
 
 		if (status.error) {
 			setBadge(this.nodes.boardApi, '读取失败', 'error');
@@ -500,6 +481,7 @@ return view.extend({
 		}
 
 		var boardEnabled = (status.enabled !== false);
+		var refreshInterval = status.refreshInterval || 1;
 		var webPort = status.webPort || '8081';
 		var webBackend = status.webBackend || 'none';
 		var webDesired = status.webDesired || '';
@@ -512,6 +494,9 @@ return view.extend({
 			this.nodes.boardPort.value = webPort;
 			this.savedBoardPort = webPort;
 		}
+
+		if (this.nodes.boardRefreshInterval && !this.boardSaving && !this.boardToggling && !this.boardRefreshDirty)
+			this.nodes.boardRefreshInterval.value = String(refreshInterval);
 
 		if (status.api)
 			setBadge(this.nodes.boardApi, 'API 正常', 'ok');
@@ -542,7 +527,8 @@ return view.extend({
 			setBadge(this.nodes.boardPage, status.exists ? '已生成' : '未生成', status.exists ? 'ok' : 'off');
 
 			if (status.cronjob && status.crond)
-				setBadge(this.nodes.boardAutorefresh, '已启用（每分钟）', 'ok');
+				setBadge(this.nodes.boardAutorefresh,
+					refreshInterval === 1 ? '已启用（每分钟）' : '已启用（每 ' + refreshInterval + ' 分钟）', 'ok');
 			else if (status.cronjob && !status.crond)
 				setBadge(this.nodes.boardAutorefresh, '异常：cron 未运行', 'error');
 			else
@@ -561,9 +547,8 @@ return view.extend({
 	},
 
 	refreshStatus: function() {
-		return Promise.all([ getServiceInfo(), getBoardStatus() ]).then(L.bind(function(res) {
-			this.serviceBaseUrl = (res[0] && res[0].env && res[0].env.BASE_URL) ? res[0].env.BASE_URL : '';
-			this.updateBoardStatus(res[1]);
+		return getBoardStatus().then(L.bind(function(status) {
+			this.updateBoardStatus(status);
 		}, this));
 	},
 
@@ -612,15 +597,24 @@ return view.extend({
 	},
 
 	pairBaseUrl: function(apiUrl) {
-		var web = normalizeApiUrl(this.baseUrl);
+		var status = this.latestBoardStatus || {};
 		var api = normalizeApiUrl(apiUrl);
 		var loopback = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/i;
+		var host = window.location.hostname || '192.168.50.2';
 
-		if (web)
-			return web;
+		if (host.indexOf(':') !== -1 && host.charAt(0) !== '[')
+			host = '[' + host + ']';
 
 		if (api && !loopback.test(api))
 			return api;
+
+		if (status.webProxy === false)
+			return directItemizedWebUrl();
+
+		if (status.webProxy === true && status.webProxyPort) {
+			var scheme = status.webProxyScheme === 'http' ? 'http' : 'https';
+			return scheme + '://' + host + ':' + status.webProxyPort;
+		}
 
 		return directItemizedWebUrl();
 	},
@@ -631,7 +625,7 @@ return view.extend({
 			return;
 		}
 
-		return fs.exec(BOARD_RENDER_SCRIPT).then(L.bind(function(res) {
+		return fs.exec(BOARD_RENDER_SCRIPT, [ '--force' ]).then(L.bind(function(res) {
 			if (!res || res.code !== 0) {
 				var detail = res && (res.stderr || res.stdout) ? String(res.stderr || res.stdout).trim() : '';
 				ui.addNotification(null, E('div', {}, [
@@ -712,6 +706,9 @@ return view.extend({
 		var portInput = this.nodes.boardPort;
 		var newPort = String(portInput ? portInput.value : '').trim();
 		var portNumber = parseInt(newPort, 10);
+		var refreshInput = this.nodes.boardRefreshInterval;
+		var refreshRaw = String(refreshInput ? refreshInput.value : '').trim();
+		var refreshInterval = parseInt(refreshRaw, 10);
 
 		if (!/^[0-9]+$/.test(newPort) || isNaN(portNumber) || portNumber < 1 || portNumber > 65535) {
 			ui.addNotification(null, E('p', {}, [ '看板端口必须是 1 到 65535 之间的整数。' ]), 'error');
@@ -719,6 +716,16 @@ return view.extend({
 		}
 
 		newPort = String(portNumber);
+
+		if (!/^[0-9]+$/.test(refreshRaw) || isNaN(refreshInterval) ||
+			refreshInterval < 1 || refreshInterval > 1440) {
+			ui.addNotification(null, E('p', {}, [
+				'刷新间隔必须是 1 到 1440 之间的整数（分钟）。'
+			]), 'error');
+			return;
+		}
+
+		refreshInterval = String(refreshInterval);
 
 		var oldPort = String(this.savedBoardPort ||
 			(this.latestBoardStatus && this.latestBoardStatus.webPort) || '8081');
@@ -775,6 +782,7 @@ return view.extend({
 				uci.set(BOARD_CONFIG, BOARD_SECTION, 'api_url', apiUrl);
 				uci.set(BOARD_CONFIG, BOARD_SECTION, 'api_insecure', apiInsecure ? '1' : '0');
 				uci.set(BOARD_CONFIG, BOARD_SECTION, 'port', newPort);
+				uci.set(BOARD_CONFIG, BOARD_SECTION, 'refresh_interval', refreshInterval);
 				return uci.save();
 			}).then(function() {
 				return uci.apply();
@@ -785,6 +793,8 @@ return view.extend({
 				this.boardPortDirty = false;
 				this.nodes.boardApiUrl.value = apiUrl;
 				this.nodes.boardPort.value = newPort;
+				this.boardRefreshDirty = false;
+				this.nodes.boardRefreshInterval.value = refreshInterval;
 
 				return this.reloadBoardContext(location).then(L.bind(function() {
 					var status = this.latestBoardStatus;

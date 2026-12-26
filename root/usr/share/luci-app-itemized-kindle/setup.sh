@@ -14,6 +14,7 @@ config board 'board'
 	option api_insecure '0'
 	option port '8081'
 	option web_backend 'auto'
+	option refresh_interval '1'
 EOF
     chmod 644 /etc/config/itemized_kindle
 fi
@@ -35,6 +36,7 @@ set_default api_url 'http://127.0.0.1:8080'
 set_default api_insecure '0'
 set_default port '8081'
 set_default web_backend 'auto'
+set_default refresh_interval '1'
 
 if [ "$changed" = 1 ]; then
     uci commit itemized_kindle
@@ -64,7 +66,7 @@ fi
 if [ -x /usr/local/bin/itemized-kindle-render.sh ] &&
    [ -s /etc/itemized-kindle/api-token ] &&
    [ ! -e /etc/itemized-kindle.disabled ]; then
-    /usr/local/bin/itemized-kindle-render.sh >/dev/null 2>&1 || \
+    /usr/local/bin/itemized-kindle-render.sh --force >/dev/null 2>&1 || \
         logger -t luci-app-itemized-kindle 'initial board render failed; check API settings and token' 2>/dev/null
 fi
 

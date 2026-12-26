@@ -3,7 +3,6 @@
 		"description": "Grant access to the Itemized Kindle fridge dashboard page",
 		"read": {
 			"ubus": {
-				"service": [ "list" ],
 				"uci": [ "get", "changes" ]
 			},
 			"file": {
@@ -18,6 +17,7 @@
 			},
 			"file": {
 				"/usr/local/bin/itemized-kindle-render.sh": [ "exec" ],
+				"/usr/local/bin/itemized-kindle-render.sh --force": [ "exec" ],
 				"/usr/local/bin/itemized-kindle-pair-start.sh": [ "exec" ],
 				"/usr/local/bin/itemized-kindle-pair-poll.sh": [ "exec" ],
 				"/usr/local/bin/itemized-kindle-board-enable.sh": [ "exec" ],

@@ -15,7 +15,7 @@ if [ -x "$WEB" ] && ! "$WEB" apply; then
     exit 1
 fi
 
-if ! /usr/local/bin/itemized-kindle-render.sh; then
+if ! /usr/local/bin/itemized-kindle-render.sh --force; then
     umask 022
     : > "$FLAG"
     chmod 644 "$FLAG"
