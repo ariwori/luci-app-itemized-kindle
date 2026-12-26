@@ -1,0 +1,30 @@
+{
+	"luci-app-itemized-kindle": {
+		"description": "Grant access to the Itemized Kindle fridge dashboard page",
+		"read": {
+			"ubus": {
+				"service": [ "list" ],
+				"uci": [ "get", "changes" ]
+			},
+			"file": {
+				"/usr/local/bin/itemized-kindle-status.sh": [ "exec" ],
+				"/usr/local/bin/itemized-kindle-locations.sh": [ "exec" ]
+			},
+			"uci": [ "itemized_kindle" ]
+		},
+		"write": {
+			"ubus": {
+				"uci": [ "set", "add", "apply", "confirm" ]
+			},
+			"file": {
+				"/usr/local/bin/itemized-kindle-render.sh": [ "exec" ],
+				"/usr/local/bin/itemized-kindle-pair-start.sh": [ "exec" ],
+				"/usr/local/bin/itemized-kindle-pair-poll.sh": [ "exec" ],
+				"/usr/local/bin/itemized-kindle-board-enable.sh": [ "exec" ],
+				"/usr/local/bin/itemized-kindle-board-disable.sh": [ "exec" ],
+				"/usr/local/bin/itemized-kindle-board-port.sh": [ "exec" ]
+			},
+			"uci": [ "itemized_kindle" ]
+		}
+	}
+}
